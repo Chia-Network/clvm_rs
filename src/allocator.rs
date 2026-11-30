@@ -284,6 +284,11 @@ pub struct Allocator {
     ghost_pairs: usize,
     ghost_heap: usize,
 
+    // Peak counts used by the atom and pair limits, including ghost allocations.
+    // These survive checkpoint restores.
+    peak_atom_count: usize,
+    peak_pair_count: usize,
+
     // these counters track the largest number of allocations. It's used to
     // indicate the memory pressure caused by running a CLVM program. They don't
     // take "ghost" atoms and pairs into account for this reason.
@@ -373,6 +378,8 @@ impl Allocator {
             // nil() and one(), like we used to
             ghost_atoms: 2,
             ghost_pairs: 0,
+            peak_atom_count: 2,
+            peak_pair_count: 0,
             // compensate for the one() we used to allocate unconditionally
             ghost_heap: 1,
             validated_g1_points: HashSet::new(),
@@ -625,12 +632,14 @@ impl Allocator {
         self.check_atom_limit()?;
         if let Some(ret) = fits_in_small_atom(v) {
             self.ghost_atoms += 1;
+            self.update_peak_atom_count();
             self.ghost_heap += v.len();
             Ok(self.mk_node(ObjectType::SmallAtom, ret as usize))
         } else {
             self.u8_vec.extend_from_slice(v);
             let end = self.u8_vec.len() as u32;
             self.atom_vec.push(AtomBuf { start, end });
+            self.update_peak_atom_count();
             #[cfg(feature = "counters")]
             self.update_max_counts();
             Ok(self.mk_node(ObjectType::Bytes, idx))
@@ -645,6 +654,7 @@ impl Allocator {
         }
         self.check_atom_limit()?;
         self.ghost_atoms += 1;
+        self.update_peak_atom_count();
         self.ghost_heap += len;
         Ok(self.mk_node(ObjectType::SmallAtom, v as usize))
     }
@@ -764,6 +774,7 @@ impl Allocator {
             return Err(EvalErr::TooManyPairs);
         }
         self.pair_vec.push(IntPair { first, rest });
+        self.update_peak_pair_count();
         #[cfg(feature = "counters")]
         self.update_max_counts();
         Ok(self.mk_node(ObjectType::Pair, idx))
@@ -777,6 +788,7 @@ impl Allocator {
             return Err(EvalErr::TooManyPairs);
         }
         self.ghost_pairs += amount;
+        self.update_peak_pair_count();
         Ok(())
     }
 
@@ -793,6 +805,7 @@ impl Allocator {
             return Err(EvalErr::TooManyAtoms);
         }
         self.ghost_atoms += amount;
+        self.update_peak_atom_count();
         Ok(())
     }
 
@@ -838,6 +851,7 @@ impl Allocator {
                     start: atom.start + start,
                     end: atom.start + end,
                 });
+                self.update_peak_atom_count();
                 #[cfg(feature = "counters")]
                 self.update_max_counts();
                 Ok(self.mk_node(ObjectType::Bytes, idx))
@@ -851,6 +865,7 @@ impl Allocator {
                 let substr = &buf[start as usize..end as usize];
                 if let Some(new_val) = fits_in_small_atom(substr) {
                     self.ghost_atoms += 1;
+                    self.update_peak_atom_count();
                     Ok(self.mk_node(ObjectType::SmallAtom, new_val as usize))
                 } else {
                     let start = self.u8_vec.len();
@@ -861,6 +876,7 @@ impl Allocator {
                         start: start as u32,
                         end: end as u32,
                     });
+                    self.update_peak_atom_count();
                     #[cfg(feature = "counters")]
                     self.update_max_counts();
                     Ok(self.mk_node(ObjectType::Bytes, idx))
@@ -892,6 +908,7 @@ impl Allocator {
             }
             // pretend that we created a new atom and allocated new_size bytes on the heap
             self.ghost_atoms += 1;
+            self.update_peak_atom_count();
             return Ok(self.nil());
         }
 
@@ -905,6 +922,7 @@ impl Allocator {
             // pretend that we created a new atom and allocated new_size bytes on the heap
             self.ghost_heap += new_size;
             self.ghost_atoms += 1;
+            self.update_peak_atom_count();
             return Ok(nodes[0]);
         }
 
@@ -956,6 +974,7 @@ impl Allocator {
             start: start as u32,
             end,
         });
+        self.update_peak_atom_count();
         #[cfg(feature = "counters")]
         self.update_max_counts();
         Ok(self.mk_node(ObjectType::Bytes, idx))
@@ -1239,6 +1258,30 @@ impl Allocator {
 
     pub fn atom_count(&self) -> usize {
         self.atom_vec.len() + self.ghost_atoms
+    }
+
+    /// Highest atom count over this allocator's lifetime, including ghost atoms
+    /// and the two initial atoms (nil and one). Uses the same accounting as the
+    /// atom limit and is not reset by restoring a checkpoint.
+    pub fn peak_atom_count(&self) -> usize {
+        self.peak_atom_count
+    }
+
+    #[inline]
+    fn update_peak_atom_count(&mut self) {
+        self.peak_atom_count = self.peak_atom_count.max(self.atom_count());
+    }
+
+    /// Highest pair count over this allocator's lifetime, including ghost pairs.
+    /// Uses the same accounting as the pair limit and is not reset by restoring
+    /// a checkpoint.
+    pub fn peak_pair_count(&self) -> usize {
+        self.peak_pair_count
+    }
+
+    #[inline]
+    fn update_peak_pair_count(&mut self) {
+        self.peak_pair_count = self.peak_pair_count.max(self.pair_count());
     }
 
     pub fn allocated_atom_count(&self) -> usize {
@@ -1683,6 +1726,98 @@ mod tests {
             EvalErr::OutOfMemory
         );
         a.new_concat(3, &[atom, atom, atom]).unwrap();
+    }
+
+    #[test]
+    fn test_peak_atom_count() {
+        let mut a = Allocator::new();
+        assert_eq!(a.peak_atom_count(), 2);
+
+        let small = a.new_small_number(0x100).unwrap();
+        assert_eq!(a.peak_atom_count(), 3);
+        a.new_atom(b"foo").unwrap(); // small atom
+        assert_eq!(a.peak_atom_count(), 4);
+        let atom = a.new_atom(b"hello").unwrap(); // physical atom
+        assert_eq!(a.peak_atom_count(), 5);
+        a.new_substr(atom, 0, 2).unwrap(); // physical substring
+        assert_eq!(a.peak_atom_count(), 6);
+        a.new_substr(small, 0, 1).unwrap(); // small substring
+        assert_eq!(a.peak_atom_count(), 7);
+        a.new_substr(small, 1, 2).unwrap(); // non-canonical zero, physical atom
+        assert_eq!(a.peak_atom_count(), 8);
+        a.new_concat(0, &[]).unwrap();
+        assert_eq!(a.peak_atom_count(), 9);
+        a.new_concat(5, &[atom]).unwrap();
+        assert_eq!(a.peak_atom_count(), 10);
+        a.new_concat(10, &[atom, atom]).unwrap();
+        assert_eq!(a.peak_atom_count(), 11);
+        a.add_ghost_atom(10).unwrap();
+        assert_eq!(a.peak_atom_count(), 21);
+        assert_eq!(a.peak_atom_count(), a.atom_count());
+        #[cfg(feature = "counters")]
+        assert_eq!(a.max_atom_count(), 4);
+
+        let peak = a.peak_atom_count();
+        assert!(a.new_substr(atom, 0, 6).is_err());
+        assert!(a.new_concat(1, &[]).is_err());
+        assert!(a.new_concat(6, &[atom]).is_err());
+        assert!(a.new_concat(11, &[atom, atom]).is_err());
+        assert_eq!(a.peak_atom_count(), peak);
+    }
+
+    #[test]
+    fn test_peak_counts_checkpoints() {
+        let mut a = Allocator::new();
+        let checkpoint = a.checkpoint();
+        let atom = a.new_atom(b"hello").unwrap();
+        a.new_pair(atom, atom).unwrap();
+        a.add_ghost_atom(10).unwrap();
+        a.add_ghost_pair(10).unwrap();
+        assert_eq!(a.peak_atom_count(), 13);
+        assert_eq!(a.peak_pair_count(), 11);
+
+        a.restore_transparent_checkpoint(&checkpoint.inner);
+        assert_eq!(a.atom_count(), 13);
+        assert_eq!(a.pair_count(), 11);
+        a.new_atom(b"hello").unwrap();
+        a.new_pair(a.nil(), a.nil()).unwrap();
+        assert_eq!(a.peak_atom_count(), 14);
+        assert_eq!(a.peak_pair_count(), 12);
+
+        a.restore_checkpoint(&checkpoint);
+        assert_eq!(a.atom_count(), 2);
+        assert_eq!(a.pair_count(), 0);
+        a.new_small_number(1).unwrap();
+        a.new_pair(a.nil(), a.nil()).unwrap();
+        assert_eq!(a.peak_atom_count(), 14);
+        assert_eq!(a.peak_pair_count(), 12);
+    }
+
+    #[test]
+    fn test_peak_counts_limits() {
+        let mut a = Allocator::new();
+        assert_eq!(a.peak_pair_count(), 0);
+        a.new_atom(b"hello").unwrap();
+        a.add_ghost_atom(MAX_NUM_ATOMS - 4).unwrap();
+        a.new_small_number(1).unwrap();
+        assert_eq!(a.peak_atom_count(), MAX_NUM_ATOMS);
+        assert_eq!(a.atom_count(), MAX_NUM_ATOMS);
+        assert_eq!(a.new_atom(b"hello").unwrap_err(), EvalErr::TooManyAtoms);
+        assert_eq!(a.add_ghost_atom(1).unwrap_err(), EvalErr::TooManyAtoms);
+        assert_eq!(a.peak_atom_count(), MAX_NUM_ATOMS);
+
+        a.add_ghost_pair(MAX_NUM_PAIRS - 1).unwrap();
+        a.new_pair(a.nil(), a.nil()).unwrap();
+        assert_eq!(a.peak_pair_count(), MAX_NUM_PAIRS);
+        assert_eq!(a.pair_count(), MAX_NUM_PAIRS);
+        assert_eq!(
+            a.new_pair(a.nil(), a.nil()).unwrap_err(),
+            EvalErr::TooManyPairs
+        );
+        assert_eq!(a.add_ghost_pair(1).unwrap_err(), EvalErr::TooManyPairs);
+        a.remove_ghost_pair(2).unwrap();
+        a.new_pair(a.nil(), a.nil()).unwrap();
+        assert_eq!(a.peak_pair_count(), MAX_NUM_PAIRS);
     }
 
     #[test]

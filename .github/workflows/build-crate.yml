@@ -37,7 +37,7 @@ jobs:
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
       - name: Install cargo-machete
-        run: cargo install cargo-machete
+        run: cargo install cargo-machete --version 0.9.1 --locked
 
       - name: Unused dependencies
         run: cargo machete
