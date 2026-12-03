@@ -176,6 +176,12 @@ pub struct Checkpoint {
     ghost_heap: usize,
 }
 
+impl Checkpoint {
+    pub(crate) fn as_transparent(&self) -> &TransparentCheckpoint {
+        &self.inner
+    }
+}
+
 pub struct TransparentCheckpoint {
     u8s: u32,
     pairs: u32,
