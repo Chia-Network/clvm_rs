@@ -74,6 +74,9 @@ bitflags! {
         /// g2_map, bls_pairing_identity, bls_verify, modpow, keccak256,
         /// sha256tree, softfork). Off by default.
         const NEW_COST_MODEL = 0x2000;
+
+        /// Preserve atom, pair, and heap byte accounting when exiting a softfork guard.
+        const SOFTFORK_ACCOUNTING = 0x4000;
     }
 }
 
