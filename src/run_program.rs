@@ -523,7 +523,16 @@ impl<'a, D: Dialect> RunProgramContext<'a, D> {
         // softfork program. Since the softfork always return nil, no value can
         // escape the softfork program, and it's therefore safe to restore the
         // heap
-        self.allocator.restore_checkpoint(&guard.allocator_state);
+        if self
+            .dialect
+            .flags()
+            .contains(ClvmFlags::SOFTFORK_ACCOUNTING)
+        {
+            self.allocator
+                .restore_transparent_checkpoint(guard.allocator_state.as_transparent());
+        } else {
+            self.allocator.restore_checkpoint(&guard.allocator_state);
+        }
 
         // the softfork always returns nil, pop the value pushed by the
         // evaluation of the program and push nil instead
@@ -2096,6 +2105,45 @@ mod tests {
                 assert_eq!(e.to_string(), err);
             }
         }
+    }
+
+    #[rstest]
+    #[case::legacy(ClvmFlags::empty(), 0, 0, 0)]
+    #[case::preserved(ClvmFlags::SOFTFORK_ACCOUNTING, 1, 2, 6)]
+    fn test_softfork_accounting(
+        #[case] flags: ClvmFlags,
+        #[case] guard_atoms: usize,
+        #[case] guard_pairs: usize,
+        #[case] guard_heap_bytes: usize,
+    ) {
+        use crate::chia_dialect::ChiaDialect;
+
+        let mut a = Allocator::new();
+        let program = check(parse_exp(
+            &mut a,
+            "(softfork (q . 671) (q . 0) (q . (concat (q . 0x010203) (q . 0x040506))) (q . 0))",
+        ));
+        let nil = a.nil();
+        let atoms = a.atom_count();
+        let pairs = a.pair_count();
+        let heap_bytes = a.heap_size();
+        let allocated_atoms = a.allocated_atom_count();
+        let allocated_pairs = a.allocated_pair_count();
+        let allocated_heap_bytes = a.allocated_heap_size();
+
+        let Reduction(cost, result) =
+            run_program(&mut a, &ChiaDialect::new(flags), program, nil, 752).unwrap();
+
+        assert_eq!(cost, 752);
+        assert_eq!(result, nil);
+        // The evaluator accounts for one max-cost atom and four softfork arguments
+        // before entering the guard.
+        assert_eq!(a.atom_count(), atoms + 1 + guard_atoms);
+        assert_eq!(a.pair_count(), pairs + 4 + guard_pairs);
+        assert_eq!(a.heap_size(), heap_bytes + guard_heap_bytes);
+        assert_eq!(a.allocated_atom_count(), allocated_atoms);
+        assert_eq!(a.allocated_pair_count(), allocated_pairs + 4);
+        assert_eq!(a.allocated_heap_size(), allocated_heap_bytes);
     }
 
     #[cfg(feature = "counters")]
