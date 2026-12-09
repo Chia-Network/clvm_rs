@@ -1838,9 +1838,7 @@ fn run_clvm_op(
         args = a.new_pair(q, args).unwrap();
     }
 
-    // 4-byte opcodes, such as secp384r1_verify's 0x98967f00, are dispatched by
-    // the length of their atom, which new_number() wouldn't keep when the top
-    // bit is set
+    // 4-byte opcodes must stay 4 bytes; new_number() would add a leading zero
     let opcode_node = if opcode > 0xff_ffff {
         a.new_atom(&opcode.to_be_bytes()).unwrap()
     } else {

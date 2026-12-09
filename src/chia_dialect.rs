@@ -80,10 +80,8 @@ bitflags! {
         /// Preserve atom, pair, and heap byte accounting when exiting a softfork guard.
         const SOFTFORK_ACCOUNTING = 0x4000;
 
-        /// Enables the 4-byte opcodes 0x98967f00 (secp384r1_verify) and
-        /// 0x89543f00 (secp521r1_verify). Soft-fork; enable only when it
-        /// activates. Without it, both are unknown operators whose cost,
-        /// 10,000,000 and 9,000,000, is the same as the operator's.
+        /// Enables secp384r1_verify (0x98967f00) and secp521r1_verify
+        /// (0x89543f00). Soft-fork; enable only when it activates.
         const ENABLE_SECP384_SECP521_OPS = 0x8000;
     }
 }
@@ -206,8 +204,7 @@ impl Dialect for ChiaDialect {
             // the secp operators have a fixed cost of 1850000 and 1300000,
             // which makes the multiplier 0x1c3a8f and 0x0cf84f (there is an
             // implied +1) and cost function 0
-            // secp384r1_verify and secp521r1_verify cost 10000000 and 9000000,
-            // making the multipliers 0x98967f and 0x89543f
+            // secp384r1_verify and secp521r1_verify cost 10000000 and 9000000
             let f = match opcode {
                 0x13d61f00 => op_secp256k1_verify,
                 0x1c3a8f00 => op_secp256r1_verify,

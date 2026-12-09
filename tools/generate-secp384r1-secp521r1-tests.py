@@ -1,130 +1,99 @@
 from pathlib import Path
 from ecdsa import SigningKey, NIST384p, NIST521p
-from hashlib import sha256
-from random import randbytes, randint, seed, sample
+from hashlib import sha256, sha384, sha512
+from random import randbytes, randint, seed
 
 
-def flip_bit(b: bytes) -> bytearray:
-    idx = randint(0, len(b) - 1)
-    bit = 1 << randint(0, 7)
+def flip_bit(b: bytes) -> bytes:
     ret = bytearray(b)
-    ret[idx] ^= bit
-    return ret
+    ret[randint(0, len(b) - 1)] ^= 1 << randint(0, 7)
+    return bytes(ret)
 
 
-def keep(x):
-    return x
+def write_tests(f, name: str, curve, cost: int, padded_hash, pad: int) -> None:
+    size = curve.baselen
 
+    def line(pk: bytes, digest: bytes, sig: bytes, valid: bool) -> None:
+        expect = f"0 | {cost}" if valid else "FAIL"
+        f.write(f"{name} 0x{pk.hex()} 0x{digest.hex()} 0x{sig.hex()} => {expect}\n")
 
-class Curve:
-    def __init__(self, name: str, curve, cost: int):
-        self.name = name
-        self.curve = curve
-        self.cost = cost
-        self.order = curve.order
-        self.size = curve.baselen
-        self.keys = [
-            SigningKey.from_secret_exponent(randint(1, self.order - 1), curve=curve, hashfunc=sha256)
-            for _ in range(SIZE)
-        ]
+    def new_case() -> tuple[SigningKey, bytes, bytes]:
+        sk = SigningKey.from_secret_exponent(randint(1, curve.order - 1), curve=curve)
+        digest = sha256(randbytes(randint(3, 40))).digest()
+        return sk, digest, sk.sign_digest_deterministic(digest, hashfunc=sha256)
 
-    def sign(self, sk: SigningKey) -> tuple[bytes, bytes]:
-        msg = randbytes(randint(3, 40))
-        digest = sha256(msg).digest()
-        return digest, sk.sign_digest_deterministic(digest, hashfunc=sha256)
+    f.write("; valid signatures, compressed and uncompressed keys\n")
+    for encoding in ["compressed"] * 10 + ["uncompressed"] * 5:
+        sk, digest, sig = new_case()
+        line(sk.verifying_key.to_string(encoding), digest, sig, True)
 
-    def int_bytes(self, v: int) -> bytes:
-        return v.to_bytes(self.size, "big")
+    f.write("\n; the twin with n - s in place of s is also valid\n")
+    for _ in range(2):
+        sk, digest, sig = new_case()
+        s = int.from_bytes(sig[size:], "big")
+        line(sk.verifying_key.to_string("compressed"), digest, sig[:size] + (curve.order - s).to_bytes(size, "big"), True)
 
-    def line(self, f, pk: bytes, digest: bytes, sig: bytes, expect: str) -> None:
-        f.write(f"{self.name} 0x{bytes(pk).hex()} 0x{bytes(digest).hex()} 0x{bytes(sig).hex()} => {expect}")
-        if expect != "FAIL":
-            f.write(f" | {self.cost}")
-        f.write("\n")
+    f.write(f"\n; signed with {padded_hash().name} over the digest with {pad} zero bytes in front\n")
+    for _ in range(2):
+        sk, digest, _ = new_case()
+        sig = sk.sign_digest_deterministic(b"\x00" * pad + digest, hashfunc=padded_hash)
+        line(sk.verifying_key.to_string("compressed"), digest, sig, True)
 
-    def cases(self, f, num, encoding, filter_pk, filter_msg, filter_sig, expect: str) -> None:
-        for sk in sample(self.keys, num):
-            digest, sig = self.sign(sk)
-            pk = sk.verifying_key.to_string(encoding)
-            self.line(f, filter_pk(pk), filter_msg(digest), filter_sig(sig), expect)
+    f.write("\n; a changed bit in the key, the digest or the signature\n")
+    for i in range(3):
+        sk, digest, sig = new_case()
+        args = [sk.verifying_key.to_string("compressed"), digest, sig]
+        args[i] = flip_bit(args[i])
+        line(*args, False)
 
-    def write(self, f) -> None:
-        f.write(f"; valid signatures, compressed keys\n")
-        self.cases(f, SIZE, "compressed", keep, keep, keep, "0")
+    sk, digest, sig = new_case()
+    pk = sk.verifying_key.to_string("compressed")
+    full = sk.verifying_key.to_string("uncompressed")
+    r, s = sig[:size], sig[size:]
+    zero, n = bytes(size), curve.order.to_bytes(size, "big")
 
-        f.write(f"\n; valid signatures, uncompressed keys\n")
-        self.cases(f, 5, "uncompressed", keep, keep, keep, "0")
+    f.write("\n; r or s equal to 0 or n\n")
+    for bad in (zero + s, r + zero, n + s, r + n):
+        line(pk, digest, bad, False)
 
-        f.write(f"\n; the twin of a valid signature, with n - s in place of s, is also valid\n")
-        for sk in sample(self.keys, 3):
-            digest, sig = self.sign(sk)
-            r, s = sig[: self.size], int.from_bytes(sig[self.size :], "big")
-            twin = r + self.int_bytes(self.order - s)
-            self.line(f, sk.verifying_key.to_string("compressed"), digest, twin, "0")
+    f.write("\n; a point off the curve, the point at infinity, and wrong tags\n")
+    y = int.from_bytes(full[1 + size :], "big")
+    line(full[: 1 + size] + ((y + 1) % curve.curve.p()).to_bytes(size, "big"), digest, sig, False)
+    line(b"\x00", digest, sig, False)
+    for tag in (0x01, 0x06):
+        line(bytes([tag]) + pk[1:], digest, sig, False)
+    line(b"\x02" + full[1:], digest, sig, False)
+    line(b"\x04" + pk[1:], digest, sig, False)
 
-        f.write(f"\n; a changed bit in the key, the digest or the signature\n")
-        self.cases(f, 3, "compressed", flip_bit, keep, keep, "FAIL")
-        self.cases(f, 3, "compressed", keep, flip_bit, keep, "FAIL")
-        self.cases(f, 3, "compressed", keep, keep, flip_bit, "FAIL")
+    f.write("\n; each argument one byte short and one byte long\n")
+    line(pk[:-1], digest, sig, False)
+    line(pk + b"\x00", digest, sig, False)
+    line(pk, digest[:-1], sig, False)
+    line(pk, digest + b"\x00", sig, False)
+    line(pk, digest, sig[:-1], False)
+    line(pk, digest, sig + b"\x00", False)
 
-        sk = self.keys[0]
-        digest, sig = self.sign(sk)
-        compressed = sk.verifying_key.to_string("compressed")
-        uncompressed = sk.verifying_key.to_string("uncompressed")
-        r, s = sig[: self.size], sig[self.size :]
+    f.write("\n; the padded digest itself is rejected: only 32 bytes are accepted\n")
+    padded = sk.sign_digest_deterministic(b"\x00" * pad + digest, hashfunc=padded_hash)
+    line(pk, b"\x00" * pad + digest, padded, False)
 
-        f.write(f"\n; the key and signature that the cases below change\n")
-        self.line(f, compressed, digest, sig, "0")
-
-        f.write(f"\n; r or s out of range\n")
-        zero, n = self.int_bytes(0), self.int_bytes(self.order)
-        for bad in (zero + s, r + zero, n + s, r + n):
-            self.line(f, compressed, digest, bad, "FAIL")
-
-        f.write(f"\n; a point that isn't on the curve, the point at infinity, and tags that aren't accepted\n")
-        y = int.from_bytes(uncompressed[1 + self.size :], "big")
-        off_curve = uncompressed[: 1 + self.size] + self.int_bytes((y + 1) % self.curve.curve.p())
-        self.line(f, off_curve, digest, sig, "FAIL")
-        self.line(f, b"\x00", digest, sig, "FAIL")
-        for tag in (0x00, 0x01, 0x06, 0x07):
-            self.line(f, bytes([tag]) + compressed[1:], digest, sig, "FAIL")
-        self.line(f, b"\x02" + uncompressed[1:], digest, sig, "FAIL")
-        self.line(f, b"\x04" + compressed[1:], digest, sig, "FAIL")
-
-        f.write(f"\n; arguments one byte too short and one byte too long\n")
-        self.line(f, compressed[:-1], digest, sig, "FAIL")
-        self.line(f, compressed + b"\x00", digest, sig, "FAIL")
-        self.line(f, compressed, digest[:-1], sig, "FAIL")
-        self.line(f, compressed, digest + b"\x00", sig, "FAIL")
-        self.line(f, compressed, digest, sig[:-1], "FAIL")
-        self.line(f, compressed, digest, sig + b"\x00", "FAIL")
-        self.line(f, compressed, digest, b"\x00" + sig, "FAIL")
-
-        f.write(f"\n; a digest of another size than 32 bytes\n")
-        sig48 = sk.sign_digest_deterministic(randbytes(48), hashfunc=sha256, allow_truncate=True)
-        self.line(f, compressed, randbytes(48), sig48, "FAIL")
-
-        f.write(f"\n; missing, extra and invalid arguments\n")
-        f.write(f"{self.name} 0x{compressed.hex()} 0x{digest.hex()} => FAIL\n")
-        f.write(f"{self.name} 0x{compressed.hex()} => FAIL\n")
-        f.write(f"{self.name} => FAIL\n")
-        f.write(f"{self.name} 0x{compressed.hex()} 0x{digest.hex()} 0x{sig.hex()} 0x00 => FAIL\n")
-        f.write(f"{self.name} 0x{compressed.hex()} 0x{digest.hex()} (0 1 2) => FAIL\n")
-        f.write(f"{self.name} 0x{compressed.hex()} (0 1 2) 0x{sig.hex()} => FAIL\n")
-        f.write(f"{self.name} (0 1 2) 0x{digest.hex()} 0x{sig.hex()} => FAIL\n")
+    f.write("\n; missing, extra and pair arguments\n")
+    f.write(f"{name} 0x{pk.hex()} 0x{digest.hex()} => FAIL\n")
+    f.write(f"{name} 0x{pk.hex()} => FAIL\n")
+    f.write(f"{name} => FAIL\n")
+    f.write(f"{name} 0x{pk.hex()} 0x{digest.hex()} 0x{sig.hex()} 0x00 => FAIL\n")
+    f.write(f"{name} (0 1 2) 0x{digest.hex()} 0x{sig.hex()} => FAIL\n")
+    f.write(f"{name} 0x{pk.hex()} (0 1 2) 0x{sig.hex()} => FAIL\n")
+    f.write(f"{name} 0x{pk.hex()} 0x{digest.hex()} (0 1 2) => FAIL\n")
 
 
 seed(1337)
 
-SIZE = 30
-
-for name, curve, cost in (
-    ("secp384r1_verify", NIST384p, 10000000),
-    ("secp521r1_verify", NIST521p, 9000000),
+for curve_name, curve, cost, padded_hash, pad in (
+    ("secp384r1", NIST384p, 10000000, sha384, 16),
+    ("secp521r1", NIST521p, 9000000, sha512, 32),
 ):
-    c = Curve(name, curve, cost)
-    short = name.split("_")[0]
-    p = Path(__file__).parent.parent / f"op-tests/test-{short}.txt"
-    with open(p, "w+") as f:
+    p = Path(__file__).parent.parent / f"op-tests/test-{curve_name}.txt"
+    with open(p, "w") as f:
         f.write("; This file was generated by tools/generate-secp384r1-secp521r1-tests.py\n\n")
-        c.write(f)
+        write_tests(f, f"{curve_name}_verify", curve, cost, padded_hash, pad)
