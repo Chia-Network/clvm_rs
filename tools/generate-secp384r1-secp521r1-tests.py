@@ -33,6 +33,19 @@ def write_tests(f, name: str, curve, cost: int, padded_hash, pad: int) -> None:
         s = int.from_bytes(sig[size:], "big")
         line(sk.verifying_key.to_string("compressed"), digest, sig[:size] + (curve.order - s).to_bytes(size, "big"), True)
 
+    f.write("\n; compact keys (0x05 and x) decode to the point with the smaller of y and p - y,\n")
+    f.write("; so they verify only for keys whose y is the smaller one\n")
+    small, large = 0, 0
+    while small < 2 or large < 1:
+        sk, digest, sig = new_case()
+        full = sk.verifying_key.to_string("uncompressed")
+        y = int.from_bytes(full[1 + size :], "big")
+        is_small = y < curve.curve.p() - y
+        wanted = small < 2 if is_small else large < 1
+        if wanted:
+            line(b"\x05" + full[1 : 1 + size], digest, sig, is_small)
+            small, large = small + is_small, large + (not is_small)
+
     f.write(f"\n; signed with {padded_hash().name} over the digest with {pad} zero bytes in front\n")
     for _ in range(2):
         sk, digest, _ = new_case()
