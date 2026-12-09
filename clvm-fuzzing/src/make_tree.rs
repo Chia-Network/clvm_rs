@@ -402,6 +402,24 @@ const PROGRAM_OPS: &[OpEntry] = &[
         ),
         return_kind: ValueKind::Bool,
     },
+    OpEntry {
+        opcode: 0x98967f00,
+        arity: Arity::Ternary(
+            ValueKind::LargeBytes,
+            ValueKind::Bytes32,
+            ValueKind::LargeBytes,
+        ),
+        return_kind: ValueKind::Bool,
+    },
+    OpEntry {
+        opcode: 0x89543f00,
+        arity: Arity::Ternary(
+            ValueKind::LargeBytes,
+            ValueKind::Bytes32,
+            ValueKind::LargeBytes,
+        ),
+        return_kind: ValueKind::Bool,
+    },
 ];
 
 #[derive(Arbitrary)]

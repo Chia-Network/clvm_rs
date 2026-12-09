@@ -15,7 +15,9 @@ use crate::more_ops::{
     op_point_add, op_pubkey_for_exp, op_sha256, op_strlen, op_substr, op_subtract, op_unknown,
 };
 use crate::reduction::Response;
-use crate::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
+use crate::secp_ops::{
+    op_secp256k1_verify, op_secp256r1_verify, op_secp384r1_verify, op_secp521r1_verify,
+};
 use crate::sha_tree_op::op_sha256_tree;
 use bitflags::bitflags;
 
@@ -77,6 +79,12 @@ bitflags! {
 
         /// Preserve atom, pair, and heap byte accounting when exiting a softfork guard.
         const SOFTFORK_ACCOUNTING = 0x4000;
+
+        /// Enables the 4-byte opcodes 0x98967f00 (secp384r1_verify) and
+        /// 0x89543f00 (secp521r1_verify). Soft-fork; enable only when it
+        /// activates. Without it, both are unknown operators whose cost,
+        /// 10,000,000 and 9,000,000, is the same as the operator's.
+        const ENABLE_SECP384_SECP521_OPS = 0x8000;
     }
 }
 
@@ -198,9 +206,17 @@ impl Dialect for ChiaDialect {
             // the secp operators have a fixed cost of 1850000 and 1300000,
             // which makes the multiplier 0x1c3a8f and 0x0cf84f (there is an
             // implied +1) and cost function 0
+            // secp384r1_verify and secp521r1_verify cost 10000000 and 9000000,
+            // making the multipliers 0x98967f and 0x89543f
             let f = match opcode {
                 0x13d61f00 => op_secp256k1_verify,
                 0x1c3a8f00 => op_secp256r1_verify,
+                0x98967f00 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_OPS) => {
+                    op_secp384r1_verify
+                }
+                0x89543f00 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_OPS) => {
+                    op_secp521r1_verify
+                }
                 _ => {
                     return unknown_operator(allocator, o, argument_list, flags, max_cost);
                 }

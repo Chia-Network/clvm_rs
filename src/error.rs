@@ -85,6 +85,12 @@ pub enum EvalErr {
     #[error("Secp256 Verify Error: failed")]
     Secp256Failed(NodePtr),
 
+    #[error("Secp384 Verify Error: failed")]
+    Secp384Failed(NodePtr),
+
+    #[error("Secp521 Verify Error: failed")]
+    Secp521Failed(NodePtr),
+
     #[error("softfork stack depth exceeded")]
     SoftforkStackDepthExceeded,
 }
@@ -112,6 +118,8 @@ impl EvalErr {
             EvalErr::BLSPairingIdentityFailed(node) => Some(*node),
             EvalErr::BLSVerifyFailed(node) => Some(*node),
             EvalErr::Secp256Failed(node) => Some(*node),
+            EvalErr::Secp384Failed(node) => Some(*node),
+            EvalErr::Secp521Failed(node) => Some(*node),
             _ => None,
         }
     }

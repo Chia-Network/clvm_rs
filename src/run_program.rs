@@ -1476,6 +1476,80 @@ mod tests {
             cost: 0,
             err: "Secp256 Verify Error: failed",
         },
+        // secp384r1_verify with ENABLE_SECP384_SECP521_OPS
+        RunProgramTest {
+            prg: "(secp384r1_verify (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb5b))",
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+            result: Some("0"),
+            cost: 10000061,
+            err: "",
+        },
+        // invalid signature
+        RunProgramTest {
+            prg: "(secp384r1_verify (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb50))",
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+            result: None,
+            cost: 0,
+            err: "Secp384 Verify Error: failed",
+        },
+        // without the flag, it's an unknown operator with the same cost, which
+        // returns nil and doesn't check the signature
+        RunProgramTest {
+            prg: "(secp384r1_verify (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb50))",
+            args: "()",
+            flags: ClvmFlags::empty(),
+            result: Some("0"),
+            cost: 10000061,
+            err: "",
+        },
+        // and it fails in mempool mode
+        RunProgramTest {
+            prg: "(secp384r1_verify (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb5b))",
+            args: "()",
+            flags: ClvmFlags::NO_UNKNOWN_OPS,
+            result: None,
+            cost: 0,
+            err: "unimplemented operator",
+        },
+        // secp521r1_verify with ENABLE_SECP384_SECP521_OPS
+        RunProgramTest {
+            prg: "(secp521r1_verify (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee8))",
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+            result: Some("0"),
+            cost: 9000061,
+            err: "",
+        },
+        // invalid signature
+        RunProgramTest {
+            prg: "(secp521r1_verify (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee0))",
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+            result: None,
+            cost: 0,
+            err: "Secp521 Verify Error: failed",
+        },
+        // without the flag, it's an unknown operator with the same cost, which
+        // returns nil and doesn't check the signature
+        RunProgramTest {
+            prg: "(secp521r1_verify (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee0))",
+            args: "()",
+            flags: ClvmFlags::empty(),
+            result: Some("0"),
+            cost: 9000061,
+            err: "",
+        },
+        // and it fails in mempool mode
+        RunProgramTest {
+            prg: "(secp521r1_verify (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee8))",
+            args: "()",
+            flags: ClvmFlags::NO_UNKNOWN_OPS,
+            result: None,
+            cost: 0,
+            err: "unimplemented operator",
+        },
         // Opcode 64 (secp256k1_verify) with ENABLE_SECP_OPS
         RunProgramTest {
             prg: "(secp256k1_verify_64 (q . 0x02888b0c110ef0b4962e3fc6929cbba7a8bb25b4b2c885f55c76365018c909b439) (q . 0x74c2941eb2ebe5aa4f2287a4c5e506a6290c045004058de97a7edf0122548668) (q . 0x1acb7a6e062e78ccd4237b12c22f02b5a8d9b33cb3ba13c35e88e036baa1cbca75253bb9a96ffc48b43196c69c2972d8f965b1baa4e52348d8081cde65e6c018))",
