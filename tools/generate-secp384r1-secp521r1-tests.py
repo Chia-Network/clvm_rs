@@ -103,7 +103,7 @@ def write_tests(f, name: str, curve, cost: int, padded_hash, pad: int) -> None:
 seed(1337)
 
 for curve_name, curve, cost, padded_hash, pad in (
-    ("secp384r1", NIST384p, 10000000, sha384, 16),
+    ("secp384r1", NIST384p, 9000000, sha384, 16),
     ("secp521r1", NIST521p, 9000000, sha512, 32),
 ):
     p = Path(__file__).parent.parent / f"op-tests/test-{curve_name}.txt"

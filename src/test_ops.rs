@@ -108,7 +108,7 @@ fn parse_atom(a: &mut Allocator, v: &str) -> NodePtr {
             "%" => a.new_atom(&[61]).unwrap(),
             "secp256k1_verify" => a.new_atom(&[0x13, 0xd6, 0x1f, 0x00]).unwrap(),
             "secp256r1_verify" => a.new_atom(&[0x1c, 0x3a, 0x8f, 0x00]).unwrap(),
-            "secp384r1_verify" => a.new_atom(&[0x98, 0x96, 0x7f, 0x00]).unwrap(),
+            "secp384r1_verify" => a.new_atom(&[0x89, 0x54, 0x3f, 0x01]).unwrap(),
             "secp521r1_verify" => a.new_atom(&[0x89, 0x54, 0x3f, 0x00]).unwrap(),
             "secp256k1_verify_64" => a.new_atom(&[64]).unwrap(),
             "secp256r1_verify_65" => a.new_atom(&[65]).unwrap(),

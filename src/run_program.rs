@@ -1482,7 +1482,7 @@ mod tests {
             args: "()",
             flags: ClvmFlags::ENABLE_SECP384_SECP521_OPS,
             result: Some("0"),
-            cost: 10000061,
+            cost: 9000061,
             err: "",
         },
         // invalid signature
@@ -1500,7 +1500,7 @@ mod tests {
             args: "()",
             flags: ClvmFlags::empty(),
             result: Some("0"),
-            cost: 10000061,
+            cost: 9000061,
             err: "",
         },
         // without the flag, in mempool mode

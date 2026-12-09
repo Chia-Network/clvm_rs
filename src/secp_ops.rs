@@ -12,7 +12,7 @@ use p521::ecdsa::{Signature as P521Signature, VerifyingKey as P521VerifyingKey};
 
 const SECP256R1_VERIFY_COST: Cost = 1850000;
 const SECP256K1_VERIFY_COST: Cost = 1300000;
-const SECP384R1_VERIFY_COST: Cost = 10000000;
+const SECP384R1_VERIFY_COST: Cost = 9000000;
 const SECP521R1_VERIFY_COST: Cost = 9000000;
 
 // expects: pubkey msg sig

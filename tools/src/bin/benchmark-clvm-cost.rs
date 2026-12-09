@@ -1531,7 +1531,7 @@ const OPERATORS: &[OpDef] = &[
     },
     OpDef {
         name: "secp384r1_verify",
-        opcode: 0x98967f00,
+        opcode: 0x89543f01,
         steps: 1000,
         params: &[
             ParamDef::FixedAtom {

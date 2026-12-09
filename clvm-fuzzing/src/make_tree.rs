@@ -403,7 +403,7 @@ const PROGRAM_OPS: &[OpEntry] = &[
         return_kind: ValueKind::Bool,
     },
     OpEntry {
-        opcode: 0x98967f00,
+        opcode: 0x89543f01,
         arity: Arity::Ternary(
             ValueKind::LargeBytes,
             ValueKind::Bytes32,
