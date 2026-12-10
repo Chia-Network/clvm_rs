@@ -54,6 +54,10 @@ bitflags! {
         /// some limits for mempool mode
         const LIMITS = 0x0040;
 
+        /// Enables secp384r1_verify (66) and secp521r1_verify (67).
+        /// These one-byte opcodes require hard-fork activation.
+        const ENABLE_SECP384_SECP521_LOW_OPS = 0x0080;
+
         /// Enables the keccak256 op *outside* the softfork guard. Hard-fork;
         /// enable only when it activates.
         const ENABLE_KECCAK_OPS_OUTSIDE_GUARD = 0x0100;
@@ -290,6 +294,8 @@ impl Dialect for ChiaDialect {
             63 if flags.contains(ClvmFlags::ENABLE_SHA256_TREE) => op_sha256_tree,
             64 if flags.contains(ClvmFlags::ENABLE_SECP_OPS) => op_secp256k1_verify,
             65 if flags.contains(ClvmFlags::ENABLE_SECP_OPS) => op_secp256r1_verify,
+            66 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS) => op_secp384r1_verify,
+            67 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS) => op_secp521r1_verify,
             _ => {
                 return unknown_operator(allocator, o, argument_list, flags, max_cost);
             }

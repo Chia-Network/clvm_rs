@@ -717,6 +717,9 @@ mod tests {
         err: &'a str,
     }
 
+    const SECP384_LOW_PROGRAM: &str = "(66 (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb5b))";
+    const SECP521_LOW_PROGRAM: &str = "(67 (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee8))";
+
     const TEST_CASES: &[RunProgramTest] = &[
         RunProgramTest {
             prg: "(/ (q . 10) (q . -3))",
@@ -1503,11 +1506,11 @@ mod tests {
             cost: 9000061,
             err: "",
         },
-        // without the flag, in mempool mode
+        // The hard-fork flag alone leaves the four-byte opcode unknown.
         RunProgramTest {
             prg: "(secp384r1_verify (q . 0x02adf56e146f5adafabbb53f502add966ec82b054438c37d9ed8dc9bfe781c5afa54daf2da85f4ff08d7e02b7a010fdc07) (q . 0x0097cd648af3bf1309e16ba1d00410928d3dd3e84c92421715e481d8ab58d765) (q . 0x085aa731f01c4dfffcfc99294fffa1d35929952515e2ffdc14310e6f2677196da474559b3fac8fc11be17624e5d2c510b92d9e25a70263c5a34005c98b6a31d99a7eb0b4129c30c2500dc146a6e9a7f1e5c15e1bf166cdca01eb0907bed5bb5b))",
             args: "()",
-            flags: ClvmFlags::NO_UNKNOWN_OPS,
+            flags: ClvmFlags::NO_UNKNOWN_OPS.union(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS),
             result: None,
             cost: 0,
             err: "unimplemented operator",
@@ -1539,14 +1542,32 @@ mod tests {
             cost: 9000061,
             err: "",
         },
-        // without the flag, in mempool mode
+        // The hard-fork flag alone leaves the four-byte opcode unknown.
         RunProgramTest {
             prg: "(secp521r1_verify (q . 0x0200e40f6830a08ccbe2c86f3bec34bb3e9f5da06b3835f5e4133d9af0c65d248e6311f853fdcf8af3599d7e158e681315c8566e77963fea6e82a85f8f894787161d5e) (q . 0x5e69c8d6ddfdb916cba39b588fa0ba8112f7ca5c0c311de7239b77e00d659003) (q . 0x015ab63356f89b0b892c987bdb61e82eb66207cf7895cabb2c31ad5b39631f88c8391adca570c17cea07313089baf9a3ae4ed681df150b283a4ae65455ea090fef7a01906ad871c54d1bc5ca7d96ed137b13f1ffc5091a606acc6b798bedbdee75ddcb48a0af55768ee5a90a149cb5f6327cd3101011c2a10310f3c7a2df9037783b8ee8))",
             args: "()",
-            flags: ClvmFlags::NO_UNKNOWN_OPS,
+            flags: ClvmFlags::NO_UNKNOWN_OPS.union(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS),
             result: None,
             cost: 0,
             err: "unimplemented operator",
+        },
+        // Opcode 66 (secp384r1_verify) with the hard-fork flag
+        RunProgramTest {
+            prg: SECP384_LOW_PROGRAM,
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS,
+            result: Some("0"),
+            cost: 9000061,
+            err: "",
+        },
+        // Opcode 67 (secp521r1_verify) with the hard-fork flag
+        RunProgramTest {
+            prg: SECP521_LOW_PROGRAM,
+            args: "()",
+            flags: ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS,
+            result: Some("0"),
+            cost: 9000061,
+            err: "",
         },
         // Opcode 64 (secp256k1_verify) with ENABLE_SECP_OPS
         RunProgramTest {
@@ -1641,6 +1662,35 @@ mod tests {
     fn test_run_program() {
         for t in TEST_CASES {
             run_test_case(t);
+        }
+    }
+
+    #[rstest]
+    #[case::opcode_66(SECP384_LOW_PROGRAM, 1651)]
+    #[case::opcode_67(SECP521_LOW_PROGRAM, 1813)]
+    fn low_secp_opcodes_without_hard_fork(#[case] prg: &str, #[case] unknown_cost: Cost) {
+        for flags in [
+            ClvmFlags::empty(),
+            ClvmFlags::ENABLE_SECP_OPS,
+            ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+            ClvmFlags::ENABLE_SECP_OPS | ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+        ] {
+            let case = RunProgramTest {
+                prg,
+                args: "()",
+                flags,
+                result: Some("0"),
+                cost: unknown_cost,
+                err: "",
+            };
+            run_test_case(&case);
+            run_test_case(&RunProgramTest {
+                flags: flags | ClvmFlags::NO_UNKNOWN_OPS,
+                result: None,
+                cost: 0,
+                err: "unimplemented operator",
+                ..case
+            });
         }
     }
 
