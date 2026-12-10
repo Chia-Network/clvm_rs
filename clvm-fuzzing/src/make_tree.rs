@@ -8,6 +8,22 @@ enum Op {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Arbitrary)]
+pub enum SecpCurve {
+    P384,
+    P521,
+}
+
+impl SecpCurve {
+    // Byte width and first-byte mask for a big-endian coordinate or scalar.
+    fn encoding(self) -> (usize, u8) {
+        match self {
+            Self::P384 => (48, 0xff),
+            Self::P521 => (66, 0x01),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Arbitrary)]
 pub enum ValueKind {
     Program,
     Bytes32,
@@ -19,6 +35,8 @@ pub enum ValueKind {
     Tree,
     Bool,
     List,
+    CompressedSecpKey(SecpCurve),
+    SecpSignature(SecpCurve),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -405,18 +423,18 @@ const PROGRAM_OPS: &[OpEntry] = &[
     OpEntry {
         opcode: 0x89543f01,
         arity: Arity::Ternary(
-            ValueKind::LargeBytes,
+            ValueKind::CompressedSecpKey(SecpCurve::P384),
             ValueKind::Bytes32,
-            ValueKind::LargeBytes,
+            ValueKind::SecpSignature(SecpCurve::P384),
         ),
         return_kind: ValueKind::Bool,
     },
     OpEntry {
         opcode: 0x89543f00,
         arity: Arity::Ternary(
-            ValueKind::LargeBytes,
+            ValueKind::CompressedSecpKey(SecpCurve::P521),
             ValueKind::Bytes32,
-            ValueKind::LargeBytes,
+            ValueKind::SecpSignature(SecpCurve::P521),
         ),
         return_kind: ValueKind::Bool,
     },
@@ -600,6 +618,22 @@ fn make_literal_value(
     let value = match kind {
         ValueKind::Program => make_clvm_program(a, unstructured, inner_env, max_nodes)?,
         ValueKind::Bytes32 => a.new_atom(unstructured.bytes(32)?)?,
+        ValueKind::CompressedSecpKey(curve) => {
+            let (width, mask) = curve.encoding();
+            let mut key = unstructured.bytes(1 + width)?.to_vec();
+            // About half of the x coordinates give a valid point. The others
+            // exercise rejection of off-curve keys.
+            key[0] = 0x02 | (key[0] & 1);
+            key[1] &= mask;
+            a.new_atom(&key)?
+        }
+        ValueKind::SecpSignature(curve) => {
+            let (width, mask) = curve.encoding();
+            let mut sig = unstructured.bytes(2 * width)?.to_vec();
+            sig[0] &= mask;
+            sig[width] &= mask;
+            a.new_atom(&sig)?
+        }
         ValueKind::G1Point => {
             if unstructured.ratio(1, 16)? {
                 a.new_atom(unstructured.bytes(48)?)?
@@ -700,7 +734,9 @@ fn make_program_with_entry(
         args = a.new_pair(arg, args)?;
     }
 
-    let op_atom = a.new_number(entry.opcode.into())?;
+    let opcode_bytes = entry.opcode.to_be_bytes();
+    let leading_zero_bytes = (entry.opcode.leading_zeros() / 8) as usize;
+    let op_atom = a.new_atom(&opcode_bytes[leading_zero_bytes..])?;
     Ok(a.new_pair(op_atom, args)?)
 }
 
@@ -871,4 +907,53 @@ pub fn make_list(a: &mut Allocator, unstructured: &mut Unstructured<'_>) -> Node
     }
 
     ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clvmr::error::EvalErr;
+    use clvmr::{ChiaDialect, ClvmFlags, run_program};
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+
+    #[test]
+    fn generated_secp_operands_reach_verification() {
+        let dialect = ChiaDialect::new(ClvmFlags::ENABLE_SECP384_SECP521_OPS);
+        for opcode in [0x89543f01, 0x89543f00] {
+            let entry = *PROGRAM_OPS.iter().find(|op| op.opcode == opcode).unwrap();
+            let mut rng = StdRng::seed_from_u64(0);
+            let mut reached_verification = false;
+            let mut rejected_operand = false;
+            for _ in 0..64 {
+                let mut data = [0; 512];
+                rng.fill_bytes(&mut data);
+                let mut a = Allocator::new();
+                let Ok(program) = make_program_with_entry(
+                    &mut a,
+                    &mut Unstructured::new(&data),
+                    entry,
+                    NodePtr::NIL,
+                    5,
+                ) else {
+                    continue;
+                };
+                match run_program(&mut a, &dialect, program, NodePtr::NIL, 10_000_000) {
+                    // The operands parsed, but the arbitrary signature didn't verify.
+                    Err(EvalErr::Secp384Failed(_) | EvalErr::Secp521Failed(_)) => {
+                        reached_verification = true;
+                    }
+                    Err(EvalErr::InvalidOpArg(..)) => rejected_operand = true,
+                    _ => {}
+                }
+                if reached_verification && rejected_operand {
+                    break;
+                }
+            }
+            assert!(
+                reached_verification && rejected_operand,
+                "opcode {opcode:#x}"
+            );
+        }
+    }
 }

@@ -29,7 +29,12 @@ fuzz_target!(|data: &[u8]| -> Corpus {
         ClvmFlags::LIMIT_SOFTFORK,
         ClvmFlags::NEW_COST_MODEL,
     ] {
-        let dialect = ChiaDialect::new(flags.union(ClvmFlags::DISABLE_OP).union(ClvmFlags::LIMITS));
+        let dialect = ChiaDialect::new(
+            flags
+                | ClvmFlags::DISABLE_OP
+                | ClvmFlags::LIMITS
+                | ClvmFlags::ENABLE_SECP384_SECP521_OPS,
+        );
         allocator.restore_checkpoint(&allocator_checkpoint);
 
         let result = run_program(
