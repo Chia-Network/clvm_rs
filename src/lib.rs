@@ -21,6 +21,7 @@ pub mod serde_2026;
 pub mod sha_tree_op;
 pub mod traverse_path;
 pub mod treehash;
+mod verify_op;
 
 pub use allocator::{Allocator, Atom, NodePtr, ObjectType, SExp};
 pub use chia_dialect::ChiaDialect;
