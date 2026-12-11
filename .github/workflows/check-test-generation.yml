@@ -42,6 +42,7 @@ jobs:
           python generate-bls-tests.py
           python generate-secp256k1-tests.py
           python generate-secp256r1-tests.py
+          python generate-secp384r1-secp521r1-tests.py
 
       - name: Run Rust test generator
         run: |

@@ -15,7 +15,9 @@ use crate::more_ops::{
     op_point_add, op_pubkey_for_exp, op_sha256, op_strlen, op_substr, op_subtract, op_unknown,
 };
 use crate::reduction::Response;
-use crate::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
+use crate::secp_ops::{
+    op_secp256k1_verify, op_secp256r1_verify, op_secp384r1_verify, op_secp521r1_verify,
+};
 use crate::sha_tree_op::op_sha256_tree;
 use bitflags::bitflags;
 
@@ -52,6 +54,10 @@ bitflags! {
         /// some limits for mempool mode
         const LIMITS = 0x0040;
 
+        /// Enables secp384r1_verify (66) and secp521r1_verify (67).
+        /// These one-byte opcodes require hard-fork activation.
+        const ENABLE_SECP384_SECP521_LOW_OPS = 0x0080;
+
         /// Enables the keccak256 op *outside* the softfork guard. Hard-fork;
         /// enable only when it activates.
         const ENABLE_KECCAK_OPS_OUTSIDE_GUARD = 0x0100;
@@ -77,6 +83,10 @@ bitflags! {
 
         /// Preserve atom, pair, and heap byte accounting when exiting a softfork guard.
         const SOFTFORK_ACCOUNTING = 0x4000;
+
+        /// Enables secp384r1_verify (0x89543f01) and secp521r1_verify
+        /// (0x89543f00). Soft-fork; enable only when it activates.
+        const ENABLE_SECP384_SECP521_OPS = 0x8000;
     }
 }
 
@@ -198,9 +208,17 @@ impl Dialect for ChiaDialect {
             // the secp operators have a fixed cost of 1850000 and 1300000,
             // which makes the multiplier 0x1c3a8f and 0x0cf84f (there is an
             // implied +1) and cost function 0
+            // secp384r1_verify and secp521r1_verify both cost 9000000; the last byte
+            // tells them apart and keeps cost function 0
             let f = match opcode {
                 0x13d61f00 => op_secp256k1_verify,
                 0x1c3a8f00 => op_secp256r1_verify,
+                0x89543f01 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_OPS) => {
+                    op_secp384r1_verify
+                }
+                0x89543f00 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_OPS) => {
+                    op_secp521r1_verify
+                }
                 _ => {
                     return unknown_operator(allocator, o, argument_list, flags, max_cost);
                 }
@@ -276,6 +294,8 @@ impl Dialect for ChiaDialect {
             63 if flags.contains(ClvmFlags::ENABLE_SHA256_TREE) => op_sha256_tree,
             64 if flags.contains(ClvmFlags::ENABLE_SECP_OPS) => op_secp256k1_verify,
             65 if flags.contains(ClvmFlags::ENABLE_SECP_OPS) => op_secp256r1_verify,
+            66 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS) => op_secp384r1_verify,
+            67 if flags.contains(ClvmFlags::ENABLE_SECP384_SECP521_LOW_OPS) => op_secp521r1_verify,
             _ => {
                 return unknown_operator(allocator, o, argument_list, flags, max_cost);
             }

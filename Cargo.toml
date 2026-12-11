@@ -57,6 +57,8 @@ hex-literal = "1.1.0"
 # for secp sigs
 k256 = "0.14.0"
 p256 = "0.14.0"
+p384 = "0.14.0"
+p521 = "0.14.0"
 rstest = "0.26.1"
 criterion = "0.8.2"
 hex = "0.4.3"
@@ -87,6 +89,8 @@ bitvec = { workspace = true }
 # for secp sigs
 k256 = { workspace = true, features = ["ecdsa"] }
 p256 = { workspace = true, features = ["ecdsa"] }
+p384 = { workspace = true, features = ["ecdsa"] }
+p521 = { workspace = true, features = ["ecdsa"] }
 # for keccak256
 sha3 = { version = "0.10.9", features = ["asm"] }
 rand = { workspace = true }
