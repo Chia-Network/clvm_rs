@@ -48,22 +48,22 @@ bitflags = "2.13.2"
 clvmr = { path = ".", version = "0.24.0" }
 clvm-fuzzing = { path = "./clvm-fuzzing", version = "0.24.0" }
 lazy_static = "1.5.1"
-num-bigint = "0.4.8"
+num-bigint = "0.5.1"
 num-traits = "0.2.19"
 num-integer = "0.1.46"
-chia-bls = "0.55.0"
-chia-sha2 = "0.52.1"
+chia-bls = "0.56.1"
+chia-sha2 = "0.56.1"
 hex-literal = "1.1.0"
 # for secp sigs
 k256 = "0.14.0"
 p256 = "0.14.0"
-rstest = "0.26.1"
+rstest = "0.29.1"
 criterion = "0.8.2"
 hex = "0.4.3"
-pyo3 = "0.29.3"
+pyo3 = "0.30.1"
 libfuzzer-sys = "0.4.10"
 rand = "0.10.3"
-sha1 = "0.10.6"
+sha1 = "0.11.0"
 serde = "1.0.228"
 serde_json = "1.0.154"
 clap = "4.5.60"
@@ -72,7 +72,7 @@ bitvec = "1.1.1"
 arbitrary = { version = "1.4.2", features = ["derive"] }
 bumpalo = "3.19.0"
 anyhow = "1.0.100"
-malachite-bigint = "0.12.0"
+malachite-bigint = "0.14.0"
 
 [dependencies]
 bitflags = { workspace = true }
