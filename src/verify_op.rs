@@ -7,7 +7,7 @@ use crate::reduction::{Reduction, Response};
 
 // Placeholder assignment. Its unknown-op charge is constant.
 pub(crate) const VERIFY_OPCODE: u32 = 37;
-const BASE_COST: Cost = 1;
+const MIN_COST: Cost = 1;
 
 pub(crate) fn op_verify(
     allocator: &Allocator,
@@ -34,10 +34,10 @@ pub(crate) fn op_verify(
         "verify",
         ClvmFlags::CANONICAL_INTS,
     )?;
-    let total = BASE_COST
-        .checked_add(declared_cost)
-        .ok_or(EvalErr::CostExceeded)?;
-    check_cost(total, max_cost)?;
+    if declared_cost < MIN_COST {
+        return Err(EvalErr::CostExceeded);
+    }
+    check_cost(declared_cost, max_cost)?;
 
     let index_atom = atom(allocator, index, "verify index")?;
     let magnitude = match index_atom.as_ref() {
@@ -60,7 +60,7 @@ pub(crate) fn op_verify(
     if flags.contains(ClvmFlags::NO_UNKNOWN_OPS) {
         Err(EvalErr::Unimplemented(operator))
     } else {
-        Ok(Reduction(total, allocator.nil()))
+        Ok(Reduction(declared_cost, allocator.nil()))
     }
 }
 
@@ -85,7 +85,7 @@ mod tests {
         let quote = allocator.one();
         let index = allocator.new_pair(quote, nil).unwrap();
 
-        for declared in [0_u32, 10] {
+        for declared in [0_u32, 1, 10] {
             let cost = allocator.new_small_number(declared).unwrap();
             let cost = allocator.new_pair(quote, cost).unwrap();
             let program = list(&mut allocator, &[operator, cost, index]);
@@ -97,10 +97,13 @@ mod tests {
                 program,
                 nil,
                 1000,
-            )
-            .unwrap();
+            );
             assert_eq!(old.1, nil);
-            assert_eq!(new, Reduction(old.0 + Cost::from(declared), nil));
+            match declared {
+                0 => assert_eq!(new, Err(EvalErr::CostExceeded)),
+                1 => assert_eq!(new, Ok(old)),
+                _ => assert_eq!(new, Ok(Reduction(old.0 + 9, nil))),
+            }
         }
     }
 
@@ -116,7 +119,7 @@ mod tests {
         let strict = ChiaDialect::new(ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS);
         assert_eq!(
             lenient.op(&mut allocator, operator, args, 100, OperatorSet::Default),
-            Ok(Reduction(11, nil)),
+            Ok(Reduction(10, nil)),
         );
         assert_eq!(
             strict.op(&mut allocator, operator, args, 100, OperatorSet::Default),
@@ -143,22 +146,20 @@ mod tests {
         let args = list(&mut allocator, &[cost, nil]);
         let flags = ClvmFlags::ENABLE_VERIFY;
         assert_eq!(
-            op_verify(&allocator, operator, args, 11, flags),
-            Ok(Reduction(11, nil))
+            op_verify(&allocator, operator, args, 10, flags),
+            Ok(Reduction(10, nil))
         );
-        for budget in [9, 10] {
-            assert_eq!(
-                op_verify(&allocator, operator, args, budget, flags),
-                Err(EvalErr::CostExceeded)
-            );
-        }
+        assert_eq!(
+            op_verify(&allocator, operator, args, 9, flags),
+            Err(EvalErr::CostExceeded)
+        );
         let cost = allocator
             .new_atom(&[0, 255, 255, 255, 255, 255, 255, 255, 255])
             .unwrap();
         let args = list(&mut allocator, &[cost, nil]);
         assert_eq!(
             op_verify(&allocator, operator, args, Cost::MAX, flags),
-            Err(EvalErr::CostExceeded)
+            Ok(Reduction(Cost::MAX, nil))
         );
     }
 
@@ -167,6 +168,7 @@ mod tests {
         let mut allocator = Allocator::new();
         let operator = allocator.new_small_number(VERIFY_OPCODE).unwrap();
         let nil = allocator.nil();
+        let one = allocator.one();
         let flags = ClvmFlags::ENABLE_VERIFY;
         let pair = allocator.new_pair(nil, nil).unwrap();
         let malformed = [
@@ -176,7 +178,7 @@ mod tests {
             pair,
         ];
         for node in malformed {
-            for items in [[nil, node], [node, nil]] {
+            for items in [[one, node], [node, nil]] {
                 let args = list(&mut allocator, &items);
                 assert!(matches!(
                     op_verify(&allocator, operator, args, 100, flags),
@@ -196,9 +198,10 @@ mod tests {
         let mut allocator = Allocator::new();
         let operator = allocator.new_small_number(VERIFY_OPCODE).unwrap();
         let nil = allocator.nil();
+        let one = allocator.one();
         for bytes in [&[0, 0xff, 0xff][..], &[0, 0xff, 0xff, 1][..]] {
             let index = allocator.new_atom(bytes).unwrap();
-            let args = list(&mut allocator, &[nil, index]);
+            let args = list(&mut allocator, &[one, index]);
             for flags in [
                 ClvmFlags::ENABLE_VERIFY,
                 ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS,
@@ -210,7 +213,7 @@ mod tests {
             }
         }
         let index = allocator.new_atom(&[0, 0xff, 0xfe]).unwrap();
-        let args = list(&mut allocator, &[nil, index]);
+        let args = list(&mut allocator, &[one, index]);
         assert_eq!(
             op_verify(&allocator, operator, args, 100, ClvmFlags::ENABLE_VERIFY),
             Ok(Reduction(1, nil))
