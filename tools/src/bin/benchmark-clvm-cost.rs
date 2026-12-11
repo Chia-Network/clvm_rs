@@ -1838,12 +1838,9 @@ fn run_clvm_op(
         args = a.new_pair(q, args).unwrap();
     }
 
-    // 4-byte opcodes must stay 4 bytes; new_number() would add a leading zero
-    let opcode_node = if opcode > 0xff_ffff {
-        a.new_atom(&opcode.to_be_bytes()).unwrap()
-    } else {
-        a.new_number(opcode.into()).unwrap()
-    };
+    let opcode_bytes = opcode.to_be_bytes();
+    let leading_zero_bytes = (opcode.leading_zeros() / 8) as usize;
+    let opcode_node = a.new_atom(&opcode_bytes[leading_zero_bytes..]).unwrap();
     let call = a.new_pair(opcode_node, args).unwrap();
 
     let dialect = ChiaDialect::new(
