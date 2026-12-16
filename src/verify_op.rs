@@ -13,18 +13,9 @@ pub(crate) fn op_verify(
     max_cost: Cost,
     flags: ClvmFlags,
 ) -> Response {
-    let Some((declared_cost, rest)) = allocator.next(args) else {
-        return Err(EvalErr::InvalidOpArg(
-            args,
-            "verify requires a cost and index".into(),
-        ));
-    };
-    let Some((index, _)) = allocator.next(rest) else {
-        return Err(EvalErr::InvalidOpArg(
-            args,
-            "verify requires a cost and index".into(),
-        ));
-    };
+    let missing_args = || EvalErr::InvalidOpArg(args, "verify requires a cost and index".into());
+    let (declared_cost, rest) = allocator.next(args).ok_or_else(missing_args)?;
+    let (index, _) = allocator.next(rest).ok_or_else(missing_args)?;
     let declared_cost = uint_atom::<8>(
         allocator,
         declared_cost,
@@ -36,19 +27,11 @@ pub(crate) fn op_verify(
     }
     check_cost(declared_cost, max_cost)?;
 
-    let index_atom = atom(allocator, index, "verify index")?;
-    let magnitude = match index_atom.as_ref() {
-        [] => &[][..],
-        [0, high, ..] if high & 0x80 != 0 => &index_atom.as_ref()[1..],
-        [high, ..] if *high > 0 && high & 0x80 == 0 => index_atom.as_ref(),
-        _ => {
-            return Err(EvalErr::InvalidOpArg(
-                index,
-                "verify index requires a canonical nonnegative integer".into(),
-            ));
-        }
-    };
-    if magnitude.starts_with(&[0xff, 0xff]) {
+    // Like CLVM opcodes, indices starting with 0xffff are reserved for hard forks.
+    if atom(allocator, index, "verify index")?
+        .as_ref()
+        .starts_with(&[0xff, 0xff])
+    {
         return Err(EvalErr::Reserved(index));
     }
 
@@ -172,34 +155,64 @@ mod tests {
         let valid_cost = allocator.new_small_number(500).unwrap();
         let flags = ClvmFlags::ENABLE_VERIFY;
         let pair = allocator.new_pair(nil, nil).unwrap();
-        let malformed = [
+        let malformed_costs = [
             allocator.new_atom(&[0]).unwrap(),
             allocator.new_atom(&[0, 1]).unwrap(),
             allocator.new_atom(&[0x80]).unwrap(),
             pair,
         ];
-        for node in malformed {
-            for items in [[valid_cost, node], [node, nil]] {
-                let args = list(&mut allocator, &items);
-                assert!(matches!(
-                    op_verify(&mut allocator, args, 500, flags),
-                    Err(EvalErr::InvalidOpArg(_, _))
-                ));
-            }
+        let mut bad_args: Vec<_> = malformed_costs
+            .into_iter()
+            .map(|cost| list(&mut allocator, &[cost, nil]))
+            .collect();
+        bad_args.push(list(&mut allocator, &[valid_cost, pair]));
+        bad_args.push(nil); // both arguments missing
+        bad_args.push(list(&mut allocator, &[valid_cost])); // index missing
+        for args in bad_args {
+            assert!(matches!(
+                op_verify(&mut allocator, args, 500, flags),
+                Err(EvalErr::InvalidOpArg(_, _))
+            ));
         }
-        let missing_index = list(&mut allocator, &[nil]);
-        assert!(matches!(
-            op_verify(&mut allocator, missing_index, 500, flags),
-            Err(EvalErr::InvalidOpArg(_, _))
-        ));
     }
 
     #[test]
-    fn verify_reserved_index_uses_unsigned_magnitude() {
+    fn verify_accepts_any_index_atom_and_extra_args() {
         let mut allocator = Allocator::new();
         let nil = allocator.nil();
         let cost = allocator.new_small_number(500).unwrap();
-        for bytes in [&[0, 0xff, 0xff][..], &[0, 0xff, 0xff, 1][..]] {
+        for bytes in [
+            &[][..],
+            &[0],
+            &[0, 1],
+            &[0x80],
+            &[0xff],
+            &[0xff, 0xfe],
+            &[0, 0xff, 0xff],
+        ] {
+            let index = allocator.new_atom(bytes).unwrap();
+            let args = list(&mut allocator, &[cost, index, nil]);
+            assert_eq!(
+                op_verify(&mut allocator, args, 500, ClvmFlags::ENABLE_VERIFY),
+                Ok(Reduction(500, nil))
+            );
+            assert_eq!(
+                op_verify(
+                    &mut allocator,
+                    args,
+                    500,
+                    ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS
+                ),
+                Err(EvalErr::Unimplemented(index))
+            );
+        }
+    }
+
+    #[test]
+    fn verify_reserved_index_prefix() {
+        let mut allocator = Allocator::new();
+        let cost = allocator.new_small_number(500).unwrap();
+        for bytes in [&[0xff, 0xff][..], &[0xff, 0xff, 1]] {
             let index = allocator.new_atom(bytes).unwrap();
             let args = list(&mut allocator, &[cost, index]);
             for flags in [
@@ -212,11 +225,5 @@ mod tests {
                 );
             }
         }
-        let index = allocator.new_atom(&[0, 0xff, 0xfe]).unwrap();
-        let args = list(&mut allocator, &[cost, index]);
-        assert_eq!(
-            op_verify(&mut allocator, args, 500, ClvmFlags::ENABLE_VERIFY),
-            Ok(Reduction(500, nil))
-        );
     }
 }
