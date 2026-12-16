@@ -27,13 +27,7 @@ pub(crate) fn op_verify(
     }
     check_cost(declared_cost, max_cost)?;
 
-    // Like CLVM opcodes, indices starting with 0xffff are reserved for hard forks.
-    if atom(allocator, index, "verify index")?
-        .as_ref()
-        .starts_with(&[0xff, 0xff])
-    {
-        return Err(EvalErr::Reserved(index));
-    }
+    atom(allocator, index, "verify index")?;
 
     // Variant activation can enforce exact required cost while preserving this
     // charge for calls that pass the newly enabled check.
@@ -189,6 +183,8 @@ mod tests {
             &[0xff],
             &[0xff, 0xfe],
             &[0, 0xff, 0xff],
+            &[0xff, 0xff],
+            &[0xff, 0xff, 1],
         ] {
             let index = allocator.new_atom(bytes).unwrap();
             let args = list(&mut allocator, &[cost, index, nil]);
@@ -205,25 +201,6 @@ mod tests {
                 ),
                 Err(EvalErr::Unimplemented(index))
             );
-        }
-    }
-
-    #[test]
-    fn verify_reserved_index_prefix() {
-        let mut allocator = Allocator::new();
-        let cost = allocator.new_small_number(500).unwrap();
-        for bytes in [&[0xff, 0xff][..], &[0xff, 0xff, 1]] {
-            let index = allocator.new_atom(bytes).unwrap();
-            let args = list(&mut allocator, &[cost, index]);
-            for flags in [
-                ClvmFlags::ENABLE_VERIFY,
-                ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS,
-            ] {
-                assert_eq!(
-                    op_verify(&mut allocator, args, 500, flags),
-                    Err(EvalErr::Reserved(index))
-                );
-            }
         }
     }
 }
