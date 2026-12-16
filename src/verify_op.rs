@@ -29,8 +29,18 @@ pub(crate) fn op_verify(
 
     atom(allocator, index, "verify index")?;
 
-    // Variant activation can enforce exact required cost while preserving this
-    // charge for calls that pass the newly enabled check.
+    // Example after activation: (verify 1300000 "secp256k1" pubkey digest sig)
+    // Bind (index, tail) above and replace the atom check with:
+    // if atom(allocator, index, "verify index")?.as_ref() == b"secp256k1" {
+    //     if declared_cost != 1_300_000 {
+    //         return Err(EvalErr::InvalidOpArg(args, "verify cost mismatch".into()));
+    //     }
+    //     return crate::secp_ops::op_secp256k1_verify(allocator, tail, declared_cost, flags);
+    // }
+
+    // Mempool policy rejects unknown indices so wallets catch mistakes like a
+    // misspelled check. Consensus accepts them so older nodes can validate
+    // blocks after a soft fork adds the check.
     if flags.contains(ClvmFlags::NO_UNKNOWN_OPS) {
         Err(EvalErr::Unimplemented(index))
     } else {
