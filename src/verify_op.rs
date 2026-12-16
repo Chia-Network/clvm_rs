@@ -5,13 +5,10 @@ use crate::error::EvalErr;
 use crate::op_utils::{atom, uint_atom};
 use crate::reduction::{Reduction, Response};
 
-// Placeholder assignment. Its unknown-op charge is constant.
-pub(crate) const VERIFY_OPCODE: u32 = 37;
 const MIN_COST: Cost = 500;
 
 pub(crate) fn op_verify(
-    allocator: &Allocator,
-    operator: NodePtr,
+    allocator: &mut Allocator,
     args: NodePtr,
     max_cost: Cost,
     flags: ClvmFlags,
@@ -58,7 +55,7 @@ pub(crate) fn op_verify(
     // Variant activation can enforce exact required cost while preserving this
     // charge for calls that pass the newly enabled check.
     if flags.contains(ClvmFlags::NO_UNKNOWN_OPS) {
-        Err(EvalErr::Unimplemented(operator))
+        Err(EvalErr::Unimplemented(index))
     } else {
         Ok(Reduction(declared_cost, allocator.nil()))
     }
@@ -70,6 +67,8 @@ mod tests {
     use crate::chia_dialect::ChiaDialect;
     use crate::dialect::{Dialect, OperatorSet};
     use crate::run_program;
+
+    const VERIFY_OPCODE: u32 = 37;
 
     fn list(allocator: &mut Allocator, items: &[NodePtr]) -> NodePtr {
         items.iter().rev().fold(allocator.nil(), |tail, item| {
@@ -120,29 +119,25 @@ mod tests {
         let lenient = ChiaDialect::new(ClvmFlags::ENABLE_VERIFY | ClvmFlags::NEW_COST_MODEL);
         let strict = ChiaDialect::new(ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS);
         assert_eq!(
-            lenient.op(&mut allocator, operator, args, 500, OperatorSet::Default),
-            Ok(Reduction(500, nil)),
-        );
-        assert_eq!(
             strict.op(&mut allocator, operator, args, 500, OperatorSet::Default),
-            Err(EvalErr::Unimplemented(operator)),
+            Err(EvalErr::Unimplemented(wide_index)),
         );
-        assert_eq!(
-            lenient.op(
-                &mut allocator,
-                operator,
-                args,
-                500,
-                OperatorSet::PreHardFork
-            ),
-            Ok(Reduction(1, nil)),
-        );
+        let disabled = ChiaDialect::new(ClvmFlags::NEW_COST_MODEL);
+        for extension in [OperatorSet::Default, OperatorSet::PreHardFork] {
+            assert_eq!(
+                lenient.op(&mut allocator, operator, args, 500, extension),
+                Ok(Reduction(500, nil)),
+            );
+            assert_eq!(
+                disabled.op(&mut allocator, operator, args, 500, extension),
+                Ok(Reduction(1, nil)),
+            );
+        }
     }
 
     #[test]
     fn verify_cost_limits() {
         let mut allocator = Allocator::new();
-        let operator = allocator.new_small_number(VERIFY_OPCODE).unwrap();
         let nil = allocator.nil();
         let flags = ClvmFlags::ENABLE_VERIFY;
         for declared in [499_u32, 500, 501] {
@@ -154,12 +149,9 @@ mod tests {
             } else {
                 Ok(Reduction(declared, nil))
             };
+            assert_eq!(op_verify(&mut allocator, args, declared, flags), expected);
             assert_eq!(
-                op_verify(&allocator, operator, args, declared, flags),
-                expected
-            );
-            assert_eq!(
-                op_verify(&allocator, operator, args, declared - 1, flags),
+                op_verify(&mut allocator, args, declared - 1, flags),
                 Err(EvalErr::CostExceeded)
             );
         }
@@ -168,7 +160,7 @@ mod tests {
             .unwrap();
         let args = list(&mut allocator, &[cost, nil]);
         assert_eq!(
-            op_verify(&allocator, operator, args, Cost::MAX, flags),
+            op_verify(&mut allocator, args, Cost::MAX, flags),
             Ok(Reduction(Cost::MAX, nil))
         );
     }
@@ -176,7 +168,6 @@ mod tests {
     #[test]
     fn verify_malformed_arguments() {
         let mut allocator = Allocator::new();
-        let operator = allocator.new_small_number(VERIFY_OPCODE).unwrap();
         let nil = allocator.nil();
         let valid_cost = allocator.new_small_number(500).unwrap();
         let flags = ClvmFlags::ENABLE_VERIFY;
@@ -191,14 +182,14 @@ mod tests {
             for items in [[valid_cost, node], [node, nil]] {
                 let args = list(&mut allocator, &items);
                 assert!(matches!(
-                    op_verify(&allocator, operator, args, 500, flags),
+                    op_verify(&mut allocator, args, 500, flags),
                     Err(EvalErr::InvalidOpArg(_, _))
                 ));
             }
         }
         let missing_index = list(&mut allocator, &[nil]);
         assert!(matches!(
-            op_verify(&allocator, operator, missing_index, 500, flags),
+            op_verify(&mut allocator, missing_index, 500, flags),
             Err(EvalErr::InvalidOpArg(_, _))
         ));
     }
@@ -206,7 +197,6 @@ mod tests {
     #[test]
     fn verify_reserved_index_uses_unsigned_magnitude() {
         let mut allocator = Allocator::new();
-        let operator = allocator.new_small_number(VERIFY_OPCODE).unwrap();
         let nil = allocator.nil();
         let cost = allocator.new_small_number(500).unwrap();
         for bytes in [&[0, 0xff, 0xff][..], &[0, 0xff, 0xff, 1][..]] {
@@ -217,7 +207,7 @@ mod tests {
                 ClvmFlags::ENABLE_VERIFY | ClvmFlags::NO_UNKNOWN_OPS,
             ] {
                 assert_eq!(
-                    op_verify(&allocator, operator, args, 500, flags),
+                    op_verify(&mut allocator, args, 500, flags),
                     Err(EvalErr::Reserved(index))
                 );
             }
@@ -225,7 +215,7 @@ mod tests {
         let index = allocator.new_atom(&[0, 0xff, 0xfe]).unwrap();
         let args = list(&mut allocator, &[cost, index]);
         assert_eq!(
-            op_verify(&allocator, operator, args, 500, ClvmFlags::ENABLE_VERIFY),
+            op_verify(&mut allocator, args, 500, ClvmFlags::ENABLE_VERIFY),
             Ok(Reduction(500, nil))
         );
     }

@@ -17,7 +17,7 @@ use crate::more_ops::{
 use crate::reduction::Response;
 use crate::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
 use crate::sha_tree_op::op_sha256_tree;
-use crate::verify_op::{VERIFY_OPCODE, op_verify};
+use crate::verify_op::op_verify;
 use bitflags::bitflags;
 
 bitflags! {
@@ -218,12 +218,6 @@ impl Dialect for ChiaDialect {
         let Some(op) = allocator.small_number(o) else {
             return unknown_operator(allocator, o, argument_list, flags, max_cost);
         };
-        if op == VERIFY_OPCODE
-            && flags.contains(ClvmFlags::ENABLE_VERIFY)
-            && extension != OperatorSet::PreHardFork
-        {
-            return op_verify(allocator, o, argument_list, max_cost, flags);
-        }
         let f = match op {
             // 1 = quote
             // 2 = apply
@@ -261,7 +255,7 @@ impl Dialect for ChiaDialect {
             34 => op_all,
             // 35 ---
             // 36 = softfork
-            // 37 = verify (handled above the match)
+            37 if flags.contains(ClvmFlags::ENABLE_VERIFY) => op_verify,
             48 => op_coinid,
             49 => op_bls_g1_subtract,
             50 => op_bls_g1_multiply,
