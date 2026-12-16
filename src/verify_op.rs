@@ -15,7 +15,7 @@ pub(crate) fn op_verify(
 ) -> Response {
     let missing_args = || EvalErr::InvalidOpArg(args, "verify requires a cost and index".into());
     let (declared_cost, rest) = allocator.next(args).ok_or_else(missing_args)?;
-    let (index, _) = allocator.next(rest).ok_or_else(missing_args)?;
+    let (index, _tail) = allocator.next(rest).ok_or_else(missing_args)?;
     let declared_cost = uint_atom::<8>(
         allocator,
         declared_cost,
@@ -27,24 +27,20 @@ pub(crate) fn op_verify(
     }
     check_cost(declared_cost, max_cost)?;
 
-    atom(allocator, index, "verify index")?;
-
     // Example after activation: (verify 1300000 "secp256k1" pubkey digest sig)
-    // Bind (index, tail) above and replace the atom check with:
-    // if atom(allocator, index, "verify index")?.as_ref() == b"secp256k1" {
-    //     if declared_cost != 1_300_000 {
-    //         return Err(EvalErr::InvalidOpArg(args, "verify cost mismatch".into()));
-    //     }
-    //     return crate::secp_ops::op_secp256k1_verify(allocator, tail, declared_cost, flags);
-    // }
+    match atom(allocator, index, "verify index")?.as_ref() {
+        // b"secp256k1" => {
+        //     if declared_cost != 1_300_000 {
+        //         return Err(EvalErr::InvalidOpArg(args, "verify cost mismatch".into()));
+        //     }
+        //     crate::secp_ops::op_secp256k1_verify(allocator, _tail, declared_cost, flags)
+        // }
 
-    // Mempool policy rejects unknown indices so wallets catch mistakes like a
-    // misspelled check. Consensus accepts them so older nodes can validate
-    // blocks after a soft fork adds the check.
-    if flags.contains(ClvmFlags::NO_UNKNOWN_OPS) {
-        Err(EvalErr::Unimplemented(index))
-    } else {
-        Ok(Reduction(declared_cost, allocator.nil()))
+        // Mempool policy rejects unknown indices so wallets catch mistakes like a
+        // misspelled check. Consensus accepts them so older nodes can validate
+        // blocks after a soft fork adds the check.
+        _ if flags.contains(ClvmFlags::NO_UNKNOWN_OPS) => Err(EvalErr::Unimplemented(index)),
+        _ => Ok(Reduction(declared_cost, allocator.nil())),
     }
 }
 
