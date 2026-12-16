@@ -261,6 +261,7 @@ impl Dialect for ChiaDialect {
             34 => op_all,
             // 35 ---
             // 36 = softfork
+            // 37 = verify (handled above the match)
             48 => op_coinid,
             49 => op_bls_g1_subtract,
             50 => op_bls_g1_multiply,
