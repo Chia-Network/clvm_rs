@@ -20,7 +20,9 @@ use clvmr::more_ops::{
     op_point_add, op_pubkey_for_exp, op_sha256, op_strlen, op_substr, op_subtract,
 };
 use clvmr::reduction::Response;
-use clvmr::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
+use clvmr::secp_ops::{
+    op_secp256k1_verify, op_secp256r1_verify, op_secp384r1_verify, op_secp521r1_verify,
+};
 use clvmr::sha_tree_op::op_sha256_tree;
 
 type Opf = fn(&mut Allocator, NodePtr, Cost, ClvmFlags) -> Response;
@@ -73,6 +75,8 @@ const FUNS: &[Opf] = &[
     // Secp operators
     op_secp256k1_verify as Opf,
     op_secp256r1_verify as Opf,
+    op_secp384r1_verify as Opf,
+    op_secp521r1_verify as Opf,
     // keccak operator
     op_keccak256 as Opf,
     // shatree operator

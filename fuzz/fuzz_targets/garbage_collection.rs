@@ -22,7 +22,8 @@ fuzz_target!(|data: &[u8]| -> Corpus {
         let Ok(program) = make_clvm_program(&mut a, &mut unstructured, args, 100_000) else {
             return Corpus::Reject;
         };
-        let dialect = ChiaDialect::new(flags.union(ClvmFlags::LIMITS));
+        let dialect =
+            ChiaDialect::new(flags | ClvmFlags::LIMITS | ClvmFlags::ENABLE_SECP384_SECP521_OPS);
         let result = run_program(&mut a, &dialect, program, args, MAX_COST);
         results.push((result, a));
     }

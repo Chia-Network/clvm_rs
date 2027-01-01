@@ -14,7 +14,9 @@ use crate::more_ops::{
 };
 use crate::number::Number;
 use crate::reduction::{Reduction, Response};
-use crate::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
+use crate::secp_ops::{
+    op_secp256k1_verify, op_secp256r1_verify, op_secp384r1_verify, op_secp521r1_verify,
+};
 use crate::sha_tree_op::op_sha256_tree;
 
 use crate::error::EvalErr;
@@ -106,6 +108,8 @@ fn parse_atom(a: &mut Allocator, v: &str) -> NodePtr {
             "%" => a.new_atom(&[61]).unwrap(),
             "secp256k1_verify" => a.new_atom(&[0x13, 0xd6, 0x1f, 0x00]).unwrap(),
             "secp256r1_verify" => a.new_atom(&[0x1c, 0x3a, 0x8f, 0x00]).unwrap(),
+            "secp384r1_verify" => a.new_atom(&[0x89, 0x54, 0x3f, 0x01]).unwrap(),
+            "secp521r1_verify" => a.new_atom(&[0x89, 0x54, 0x3f, 0x00]).unwrap(),
             "secp256k1_verify_64" => a.new_atom(&[64]).unwrap(),
             "secp256r1_verify_65" => a.new_atom(&[65]).unwrap(),
             "keccak256" => a.new_atom(&[62]).unwrap(),
@@ -394,6 +398,10 @@ mod tests {
     #[case("test-secp256k1", NEW_COST)]
     #[case("test-secp256r1", NONE)]
     #[case("test-secp256r1", NEW_COST)]
+    #[case("test-secp384r1", NONE)]
+    #[case("test-secp384r1", NEW_COST)]
+    #[case("test-secp521r1", NONE)]
+    #[case("test-secp521r1", NEW_COST)]
     #[case("test-modpow", NONE)]
     #[case("test-modpow", MALA)]
     #[case("test-modpow-v2", NEW_COST)]
@@ -463,6 +471,8 @@ mod tests {
             ("bls_verify", op_bls_verify as Opf),
             ("secp256k1_verify", op_secp256k1_verify as Opf),
             ("secp256r1_verify", op_secp256r1_verify as Opf),
+            ("secp384r1_verify", op_secp384r1_verify as Opf),
+            ("secp521r1_verify", op_secp521r1_verify as Opf),
             ("secp256k1_verify_64", op_secp256k1_verify as Opf),
             ("secp256r1_verify_65", op_secp256r1_verify as Opf),
             ("modpow", op_modpow as Opf),
