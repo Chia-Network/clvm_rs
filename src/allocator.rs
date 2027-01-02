@@ -586,13 +586,13 @@ impl Allocator {
                         "ghost atom accounting error".to_string(),
                     ));
                 }
-                self.ghost_atoms -= 1;
                 if end < start || end as usize > self.u8_vec.len() {
                     return Err(EvalErr::InternalError(
                         self.nil(),
                         "invalid atom byte range".to_string(),
                     ));
                 }
+                self.ghost_atoms -= 1;
                 let idx = self.atom_vec.len();
                 self.atom_vec.push(AtomBuf { start, end });
                 let new_ret = self.mk_node(ObjectType::Bytes, idx);
@@ -616,15 +616,22 @@ impl Allocator {
                         "ghost atom accounting error".to_string(),
                     ));
                 }
-                self.ghost_atoms -= 1;
                 if self.ghost_heap < len {
                     return Err(EvalErr::InternalError(
                         NodePtr::NIL,
                         "ghost heap accounting error".to_string(),
                     ));
                 }
+                self.ghost_atoms -= 1;
                 self.ghost_heap -= len;
-                Ok(MaybeRestore::Replace(self.new_atom(&saved_bytes[..len])?))
+                match self.new_atom(&saved_bytes[..len]) {
+                    Ok(new_ret) => Ok(MaybeRestore::Replace(new_ret)),
+                    Err(e) => {
+                        self.ghost_atoms += 1;
+                        self.ghost_heap += len;
+                        Err(e)
+                    }
+                }
             }
         }
     }
@@ -875,6 +882,9 @@ impl Allocator {
                     Ok(self.mk_node(ObjectType::SmallAtom, new_val as usize))
                 } else {
                     let start = self.u8_vec.len();
+                    if start + self.ghost_heap + substr.len() > self.heap_limit {
+                        return Err(EvalErr::OutOfMemory);
+                    }
                     let end = start + substr.len();
                     self.u8_vec.extend_from_slice(substr);
                     let idx = self.atom_vec.len();
@@ -1735,6 +1745,58 @@ mod tests {
     }
 
     #[test]
+    fn test_new_substr_small_atom_heap_limit() {
+        // ghost_heap starts at 1; 0x0100 takes 2 ghost bytes -> heap_size = 3
+        // 0x0180_0000 takes 4 ghost bytes -> heap_size = 7
+        // Allow exactly 4 additional bytes on the heap (heap_limit = 11):
+        // enough for one 3-byte non-canonical substr + one 1-byte non-canonical substr.
+        let mut a = Allocator::new_limited(11);
+        let small2 = a.new_small_number(0x0100).unwrap(); // [0x01, 0x00]
+        let small4 = a.new_small_number(0x0180_0000).unwrap(); // [0x01, 0x80, 0x00, 0x00]
+        let bytes_atom = a.new_atom(&[0x80]).unwrap(); // 1 byte -> heap_size = 8 (3 left)
+        assert_eq!(a.heap_size(), 8);
+
+        // 3-byte non-canonical substr [0x80, 0x00, 0x00] fits exactly (8 + 3 == 11)
+        let sub3 = a.new_substr(small4, 1, 4).unwrap();
+        assert_eq!(a.atom(sub3).as_ref(), &[0x80, 0x00, 0x00]);
+        assert_eq!(a.heap_size(), 11);
+
+        // At exact heap_limit, further non-canonical SmallAtom substrs must fail with OutOfMemory
+        let atoms_before = a.atom_count();
+        assert_eq!(
+            a.new_substr(small2, 1, 2).unwrap_err(),
+            EvalErr::OutOfMemory
+        );
+        assert_eq!(
+            a.new_substr(small4, 1, 4).unwrap_err(),
+            EvalErr::OutOfMemory
+        );
+        assert_eq!(a.heap_size(), 11);
+        assert_eq!(a.atom_count(), atoms_before);
+
+        // Zero-allocation substr paths (canonical SmallAtom and ObjectType::Bytes) still succeed
+        let sub_canon = a.new_substr(small2, 0, 1).unwrap();
+        assert_eq!(a.atom(sub_canon).as_ref(), &[0x01]);
+        let sub_empty = a.new_substr(small2, 1, 1).unwrap();
+        assert_eq!(a.atom(sub_empty).as_ref(), &[] as &[u8]);
+        let sub_bytes = a.new_substr(bytes_atom, 0, 1).unwrap();
+        assert_eq!(a.atom(sub_bytes).as_ref(), &[0x80]);
+        assert_eq!(a.heap_size(), 11);
+
+        // Cumulative enforcement: repeated 1-byte non-canonical substrs stop at heap_limit
+        let mut b = Allocator::new_limited(6);
+        let s = b.new_small_number(0x0100).unwrap(); // heap_size = 3, 3 bytes remaining
+        for i in 1..=3 {
+            let sub = b.new_substr(s, 1, 2).unwrap();
+            assert_eq!(b.atom(sub).as_ref(), &[0x00]);
+            assert_eq!(b.heap_size(), 3 + i);
+        }
+        assert_eq!(b.heap_size(), 6);
+        assert_eq!(b.new_substr(s, 1, 2).unwrap_err(), EvalErr::OutOfMemory);
+        assert_eq!(b.heap_size(), 6);
+    }
+
+    #[test]
     fn test_peak_atom_count() {
         let mut a = Allocator::new();
         assert_eq!(a.peak_atom_count(), 2);
@@ -2048,6 +2110,127 @@ mod tests {
         let tiny = a.new_atom(b"x").unwrap();
         let out = a.maybe_restore_with_node(&cp, tiny).unwrap();
         assert!(matches!(out, MaybeRestore::Aborted));
+    }
+
+    #[test]
+    fn test_maybe_restore_with_node_at_exact_limit_and_oom_rollback() {
+        // 1. At exact heap_limit, AfterNewBytes restore must NOT double-count `len`
+        let mut a = Allocator::new_limited(64);
+        let filler = vec![0x80u8; 62];
+        a.new_atom(&filler).unwrap(); // u8_vec = 62, ghost_heap = 1 -> heap_size = 63
+        let cp = a.transparent_checkpoint();
+        let mut p = a.nil();
+        for _ in 0..130 {
+            p = a.new_pair(p, p).unwrap();
+        }
+        let _ = p;
+        let ret = a.new_atom(&[0x00]).unwrap(); // non-canonical 1-byte atom -> heap_size = 64 == limit
+        assert_eq!(a.heap_size(), 64);
+
+        let atoms_before = a.atom_count();
+        let heap_before = a.heap_size();
+        let out = a.maybe_restore_with_node(&cp, ret).unwrap();
+        let MaybeRestore::Replace(new_ret) = out else {
+            panic!("expected Replace");
+        };
+        assert_eq!(a.atom(new_ret).as_ref(), &[0x00]);
+        assert_eq!(a.atom_count(), atoms_before);
+        assert_eq!(a.heap_size(), heap_before);
+        assert_eq!(a.new_atom(&[0x00]).unwrap_err(), EvalErr::OutOfMemory);
+
+        // 2. If new_atom fails with OutOfMemory inside AfterNewBytes, ghost_atoms and ghost_heap
+        // must be rolled back so atom_count() and heap_size() do not permanently decrease.
+        let mut b = Allocator::new_limited(64);
+        b.new_atom(&filler).unwrap();
+        let cp_b = b.transparent_checkpoint();
+        let mut pb = b.nil();
+        for _ in 0..130 {
+            pb = b.new_pair(pb, pb).unwrap();
+        }
+        let _ = pb;
+        let ret_b = b.new_atom(&[0x00]).unwrap();
+        assert_eq!(b.heap_size(), 64);
+        let atoms_before_b = b.atom_count();
+        let heap_before_b = b.heap_size();
+
+        // Force new_atom to return OutOfMemory during restore
+        b.heap_limit = 63;
+        assert_eq!(
+            b.maybe_restore_with_node(&cp_b, ret_b).unwrap_err(),
+            EvalErr::OutOfMemory
+        );
+        assert_eq!(b.atom_count(), atoms_before_b);
+        assert_eq!(b.heap_size(), heap_before_b);
+    }
+
+    #[test]
+    fn test_enable_gc_limit_heap_equivalence_with_substr() {
+        use crate::chia_dialect::{ChiaDialect, ClvmFlags};
+        use crate::run_program::run_program;
+
+        // Test both exact-OOM (heap_limit = 200) and exact-fit (heap_limit = 201)
+        // for `(a (q (substr (q 256) (q 1) (q 2))) <130 nested cons pairs>)`.
+        for (heap_limit, expect_ok) in [(200usize, false), (201usize, true)] {
+            let mut results = Vec::new();
+            for flags in [
+                ClvmFlags::LIMIT_HEAP,
+                ClvmFlags::LIMIT_HEAP.union(ClvmFlags::ENABLE_GC),
+            ] {
+                let mut a = Allocator::new_limited(heap_limit);
+                let q = a.new_small_number(1).unwrap();
+                let op_a = a.new_small_number(2).unwrap();
+                let op_c = a.new_small_number(4).unwrap();
+                let op_substr = a.new_small_number(12).unwrap();
+                let n256 = a.new_small_number(256).unwrap();
+                let n1 = a.new_small_number(1).unwrap();
+                let n2 = a.new_small_number(2).unwrap();
+                let nil = a.nil();
+
+                let q256 = a.new_pair(q, n256).unwrap();
+                let q1 = a.new_pair(q, n1).unwrap();
+                let q2 = a.new_pair(q, n2).unwrap();
+                let l3 = a.new_pair(q2, nil).unwrap();
+                let l2 = a.new_pair(q1, l3).unwrap();
+                let l1 = a.new_pair(q256, l2).unwrap();
+                let substr_expr = a.new_pair(op_substr, l1).unwrap();
+                let quoted_body = a.new_pair(q, substr_expr).unwrap();
+
+                let qnil = a.new_pair(q, nil).unwrap();
+                let mut env_expr = qnil;
+                for _ in 0..130 {
+                    let t2 = a.new_pair(env_expr, nil).unwrap();
+                    let t1 = a.new_pair(qnil, t2).unwrap();
+                    env_expr = a.new_pair(op_c, t1).unwrap();
+                }
+
+                let a_args2 = a.new_pair(env_expr, nil).unwrap();
+                let a_args1 = a.new_pair(quoted_body, a_args2).unwrap();
+                let prog = a.new_pair(op_a, a_args1).unwrap();
+
+                // Pad heap to exactly 200 before running the program
+                let rem = 200 - a.heap_size();
+                let pad = vec![0x80u8; rem];
+                a.new_atom(&pad).unwrap();
+                assert_eq!(a.heap_size(), 200);
+
+                let dialect = ChiaDialect::new(flags);
+                let res = run_program(&mut a, &dialect, prog, nil, 11_000_000_000);
+                let outcome = res
+                    .as_ref()
+                    .map(|r| (r.0, a.atom(r.1).as_ref().to_vec()))
+                    .map_err(|e| e.to_string());
+                let atom_count = a.atom_count();
+                let pair_count = a.pair_count();
+                let heap_size = a.heap_size();
+                // Verify subsequent allocation behavior matches identically too
+                let next_alloc_err = a.new_atom(&[0x00]).unwrap_err();
+                assert_eq!(next_alloc_err, EvalErr::OutOfMemory);
+                results.push((outcome, atom_count, pair_count, heap_size));
+            }
+
+            assert_eq!(results[0].0.is_ok(), expect_ok);
+            assert_eq!(results[0], results[1]);
+        }
     }
 
     #[test]
