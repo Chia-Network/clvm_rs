@@ -17,6 +17,7 @@ use crate::more_ops::{
 use crate::reduction::Response;
 use crate::secp_ops::{op_secp256k1_verify, op_secp256r1_verify};
 use crate::sha_tree_op::op_sha256_tree;
+use crate::verify_op::op_verify;
 use bitflags::bitflags;
 
 bitflags! {
@@ -77,6 +78,10 @@ bitflags! {
 
         /// Preserve atom, pair, and heap byte accounting when exiting a softfork guard.
         const SOFTFORK_ACCOUNTING = 0x4000;
+
+        /// Prototype flag for the verify leaf operator. Activation changes the
+        /// cost of the previously unknown opcode and requires a hard fork.
+        const ENABLE_VERIFY = 0x8000;
     }
 }
 
@@ -250,6 +255,7 @@ impl Dialect for ChiaDialect {
             34 => op_all,
             // 35 ---
             // 36 = softfork
+            37 if flags.contains(ClvmFlags::ENABLE_VERIFY) => op_verify,
             48 => op_coinid,
             49 => op_bls_g1_subtract,
             50 => op_bls_g1_multiply,
